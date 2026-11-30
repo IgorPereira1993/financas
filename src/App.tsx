@@ -68,8 +68,8 @@ export default function App() {
     return (
       <>
         {persistenceError && (
-          <div role="alert" className="fixed top-4 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
-            <span>{persistenceError}</span>
+          <div role="alert" className="fixed top-4 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 items-start justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
+            <span className="break-words">{persistenceError}</span>
             <button type="button" onClick={clearPersistenceError} className="font-semibold hover:underline">Fechar</button>
           </div>
         )}
@@ -95,8 +95,8 @@ export default function App() {
   return (
     <>
       {persistenceError && (
-        <div role="alert" className="fixed top-4 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
-          <span>{persistenceError}</span>
+        <div role="alert" className="fixed top-4 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 items-start justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
+          <span className="break-words">{persistenceError}</span>
           <button type="button" onClick={clearPersistenceError} className="font-semibold hover:underline">Fechar</button>
         </div>
       )}

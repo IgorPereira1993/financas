@@ -53,6 +53,15 @@ function saveToStorage<T>(key: string, value: T): void {
   }
 }
 
+function describeDatabaseError(error: { code?: string; message: string; details?: string; hint?: string }): string {
+  return [
+    error.code ? `Código ${error.code}` : '',
+    error.message,
+    error.details,
+    error.hint ? `Dica: ${error.hint}` : '',
+  ].filter(Boolean).join(' — ');
+}
+
 interface StoreState {
   // Auth
   currentUser: User | null;
@@ -224,7 +233,7 @@ export const useStore = create<StoreState>((set, get) => ({
       .insert([{ id: familyId, name: familyName.trim(), invite_code: cleanFamilyKey, created_by: newUser.id }]);
     if (familyError) {
       console.error('Erro ao criar família no Supabase:', familyError);
-      set({ persistenceError: 'Não foi possível salvar os dados no banco. Verifique a configuração do Supabase.' });
+      set({ persistenceError: `Falha ao salvar a família no Supabase: ${describeDatabaseError(familyError)}` });
       return false;
     }
 
@@ -235,7 +244,7 @@ export const useStore = create<StoreState>((set, get) => ({
       console.error('Erro ao criar usuário inicial no Supabase:', userError);
       const { error: cleanupError } = await supabase.from('families').delete().eq('id', familyId);
       if (cleanupError) console.error('Erro ao remover família criada sem usuário:', cleanupError);
-      set({ persistenceError: 'Não foi possível salvar o usuário no banco. Verifique a configuração do Supabase.' });
+      set({ persistenceError: `Falha ao salvar o usuário no Supabase: ${describeDatabaseError(userError)}` });
       return false;
     }
 
