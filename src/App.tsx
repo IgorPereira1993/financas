@@ -14,7 +14,7 @@ import CalendarPage from './components/CalendarPage';
 import SettingsPage from './components/SettingsPage';
 
 export default function App() {
-  const { currentUser, expenses, cards, goals, settings } = useStore();
+  const { currentUser, expenses, cards, goals, settings, persistenceError, clearPersistenceError } = useStore();
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const dark = settings.darkMode;
 
@@ -65,7 +65,17 @@ export default function App() {
   }, [expenses, cards, goals]);
 
   if (!currentUser) {
-    return <LoginPage />;
+    return (
+      <>
+        {persistenceError && (
+          <div role="alert" className="fixed top-4 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
+            <span>{persistenceError}</span>
+            <button type="button" onClick={clearPersistenceError} className="font-semibold hover:underline">Fechar</button>
+          </div>
+        )}
+        <LoginPage />
+      </>
+    );
   }
 
   const renderPage = () => {
@@ -83,8 +93,16 @@ export default function App() {
   };
 
   return (
-    <Layout currentPage={currentPage} onNavigate={setCurrentPage} alerts={alerts}>
-      {renderPage()}
-    </Layout>
+    <>
+      {persistenceError && (
+        <div role="alert" className="fixed top-4 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
+          <span>{persistenceError}</span>
+          <button type="button" onClick={clearPersistenceError} className="font-semibold hover:underline">Fechar</button>
+        </div>
+      )}
+      <Layout currentPage={currentPage} onNavigate={setCurrentPage} alerts={alerts}>
+        {renderPage()}
+      </Layout>
+    </>
   );
 }

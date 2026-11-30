@@ -20,7 +20,7 @@ export default function LoginPage() {
 
   const isSetupMode = showSetupForm;
 
-  const handleCreateFamily = () => {
+  const handleCreateFamily = async () => {
     const cleanName = name.trim();
     const cleanEmail = email.trim();
     const cleanUsername = username.trim() || cleanEmail.split('@')[0] || 'familia';
@@ -40,18 +40,22 @@ export default function LoginPage() {
       return;
     }
 
-    const ok = bootstrapFamily({
-      name: cleanName,
-      username: cleanUsername,
-      email: cleanEmail,
-      password,
-      familyName: cleanFamilyName,
-      familyKey: cleanFamilyCode,
-    });
+    try {
+      const ok = await bootstrapFamily({
+        name: cleanName,
+        username: cleanUsername,
+        email: cleanEmail,
+        password,
+        familyName: cleanFamilyName,
+        familyKey: cleanFamilyCode,
+      });
 
-    if (!ok) {
-      setError('Esse usuário já existe ou os dados são inválidos.');
-      return;
+      if (!ok) {
+        setError('Esse usuário já existe, os dados são inválidos ou não foi possível salvar no banco.');
+      }
+    } catch (err) {
+      console.error('Erro ao salvar acesso inicial:', err);
+      setError('Não foi possível salvar no banco. Verifique sua conexão e tente novamente.');
     }
   };
 

@@ -56,12 +56,14 @@ function saveToStorage<T>(key: string, value: T): void {
 interface StoreState {
   // Auth
   currentUser: User | null;
+  persistenceError: string | null;
+  clearPersistenceError: () => void;
   users: User[];
   familyId: string;
   familyKey: string;
   login: (identifier: string, password: string) => Promise<boolean>;
   logout: () => void;
-  bootstrapFamily: (args: { name: string; username: string; email?: string; password: string; familyName: string; familyKey: string }) => boolean;
+  bootstrapFamily: (args: { name: string; username: string; email?: string; password: string; familyName: string; familyKey: string }) => Promise<boolean>;
   resetAllData: () => Promise<void>;
   loadRemoteData: (userId: string) => Promise<void>;
   createUser: (user: { name: string; username?: string; email?: string; familyId?: string; familyKey?: string; role: UserRole; password: string; avatar?: string; color?: string }) => Promise<boolean>;
@@ -106,6 +108,8 @@ interface StoreState {
 
 export const useStore = create<StoreState>((set, get) => ({
   currentUser: null,
+  persistenceError: null,
+  clearPersistenceError: () => set({ persistenceError: null }),
   users: loadFromStorage('users', DEFAULT_USERS),
   familyId: loadFromStorage('familyId', ''),
   familyKey: loadFromStorage('familyKey', ''),
@@ -186,12 +190,12 @@ export const useStore = create<StoreState>((set, get) => ({
 
   logout: () => set({ currentUser: null }),
 
-  bootstrapFamily: ({ name, username, email, password, familyName, familyKey }) => {
+  bootstrapFamily: async ({ name, username, email, password, familyName, familyKey }) => {
     const cleanName = name.trim();
     const cleanUsername = (username || email || '').trim();
     const cleanEmail = (email || username || '').trim().toLowerCase();
     const cleanFamilyKey = familyKey.trim();
-    const familyId = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `family-${Math.random().toString(36).slice(2, 10)}`;
+    const familyId = uuidv4();
 
     if (!cleanName || !cleanEmail || !cleanFamilyKey || password.length < 6) return false;
 
@@ -203,7 +207,7 @@ export const useStore = create<StoreState>((set, get) => ({
     if (userAlreadyExists) return false;
 
     const newUser: User = {
-      id: `user-${cleanEmail.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Math.random().toString(36).slice(2, 8)}`,
+      id: uuidv4(),
       name: cleanName,
       email: cleanEmail,
       username: cleanUsername.toLowerCase(),
@@ -215,29 +219,31 @@ export const useStore = create<StoreState>((set, get) => ({
       color: '#3b82f6',
     };
 
-    void supabase
+    const { error: familyError } = await supabase
       .from('families')
-      .insert([{ id: familyId, name: familyName.trim(), invite_code: cleanFamilyKey, created_by: newUser.id }])
-      .then(({ error }) => {
-        if (error) {
-          console.error('Erro ao criar família no Supabase:', error);
-        }
-      });
+      .insert([{ id: familyId, name: familyName.trim(), invite_code: cleanFamilyKey, created_by: newUser.id }]);
+    if (familyError) {
+      console.error('Erro ao criar família no Supabase:', familyError);
+      set({ persistenceError: 'Não foi possível salvar os dados no banco. Verifique a configuração do Supabase.' });
+      return false;
+    }
 
-    void supabase
+    const { error: userError } = await supabase
       .from('users')
-      .insert([{ id: newUser.id, family_id: familyId, name: newUser.name, email: newUser.email, username: newUser.username, family_key: cleanFamilyKey, role: newUser.role, password: newUser.password, avatar: newUser.avatar, color: newUser.color }])
-      .then(({ error }) => {
-        if (error) {
-          console.error('Erro ao criar usuário inicial no Supabase:', error);
-        }
-      });
+      .insert([{ id: newUser.id, family_id: familyId, name: newUser.name, email: newUser.email, username: newUser.username, family_key: cleanFamilyKey, role: newUser.role, password: newUser.password, avatar: newUser.avatar, color: newUser.color }]);
+    if (userError) {
+      console.error('Erro ao criar usuário inicial no Supabase:', userError);
+      const { error: cleanupError } = await supabase.from('families').delete().eq('id', familyId);
+      if (cleanupError) console.error('Erro ao remover família criada sem usuário:', cleanupError);
+      set({ persistenceError: 'Não foi possível salvar o usuário no banco. Verifique a configuração do Supabase.' });
+      return false;
+    }
 
     const users = [newUser];
     saveToStorage('users', users);
     saveToStorage('familyId', familyId);
     saveToStorage('familyKey', cleanFamilyKey);
-    set({ users, familyId, familyKey: cleanFamilyKey, currentUser: newUser });
+    set({ users, familyId, familyKey: cleanFamilyKey, currentUser: newUser, persistenceError: null });
     return true;
   },
 
@@ -262,7 +268,7 @@ export const useStore = create<StoreState>((set, get) => ({
     const role: UserRole = normalizedRole;
     const avatar = userData.avatar || '👤';
     const color = userData.color || '#8b5cf6';
-    const id = `user-${normalizedEmail.replace(/[^a-z0-9]+/g, '-')}-${Math.random().toString(36).slice(2, 8)}`;
+    const id = uuidv4();
 
     const newUser: User = {
       id,
@@ -285,6 +291,8 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao criar usuário no Supabase:', err);
+      set({ persistenceError: 'Não foi possível salvar o usuário no banco. Tente novamente.' });
+      return false;
     }
 
     set(state => {
@@ -292,7 +300,7 @@ export const useStore = create<StoreState>((set, get) => ({
       saveToStorage('users', users);
       saveToStorage('familyId', state.familyId || familyId);
       saveToStorage('familyKey', state.familyKey || familyKey);
-      return { users, familyId: state.familyId || familyId, familyKey: state.familyKey || familyKey };
+      return { users, familyId: state.familyId || familyId, familyKey: state.familyKey || familyKey, persistenceError: null };
     });
 
     return true;
@@ -312,6 +320,7 @@ export const useStore = create<StoreState>((set, get) => ({
       ]);
     } catch (err) {
       console.error('Erro ao limpar dados no Supabase:', err);
+      set({ persistenceError: 'Não foi possível limpar os dados no banco. Os dados locais foram removidos.' });
     }
 
     localStorage.clear();
@@ -366,6 +375,7 @@ export const useStore = create<StoreState>((set, get) => ({
       set({ incomes: mergedIncomes, expenses: mergedExpenses, cards: mergedCards, goals: mergedGoals });
     } catch (err) {
       console.error('Erro ao carregar dados do Supabase:', err);
+      set({ persistenceError: 'Não foi possível carregar os dados salvos no banco.' });
     }
   },
 
@@ -390,6 +400,7 @@ export const useStore = create<StoreState>((set, get) => ({
       });
     } catch (err) {
       console.error('Erro ao atualizar usuário:', err);
+      set({ persistenceError: 'Não foi possível atualizar o usuário no banco.' });
       set(state => {
         const users = state.users.map(u => u.id === id ? { ...u, ...data } : u);
         saveToStorage('users', users);
@@ -432,6 +443,7 @@ export const useStore = create<StoreState>((set, get) => ({
       }
     } catch (err) {
       console.error('Erro ao adicionar renda no Supabase, usando apenas localStorage:', err);
+      set({ persistenceError: 'Receita salva apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -457,6 +469,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao atualizar renda:', err);
+      set({ persistenceError: 'Receita atualizada apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -476,6 +489,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao deletar renda:', err);
+      set({ persistenceError: 'Receita removida apenas deste dispositivo; não foi possível atualizar o banco.' });
     }
 
     set(state => {
@@ -518,6 +532,7 @@ export const useStore = create<StoreState>((set, get) => ({
       }
     } catch (err) {
       console.error('Erro ao adicionar despesa no Supabase, usando apenas localStorage:', err);
+      set({ persistenceError: 'Despesa salva apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -596,6 +611,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (expenseError) throw expenseError;
     } catch (err) {
       console.error('Erro ao adicionar parcelado:', err);
+      set({ persistenceError: 'Parcelas salvas apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -626,6 +642,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao atualizar despesa:', err);
+      set({ persistenceError: 'Despesa atualizada apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -645,6 +662,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao deletar despesa:', err);
+      set({ persistenceError: 'Despesa removida apenas deste dispositivo; não foi possível atualizar o banco.' });
     }
 
     set(state => {
@@ -670,6 +688,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao atualizar status:', err);
+      set({ persistenceError: 'Status alterado apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -701,6 +720,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao adicionar cartão:', err);
+      set({ persistenceError: 'Cartão salvo apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -726,6 +746,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao atualizar cartão:', err);
+      set({ persistenceError: 'Cartão atualizado apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -745,6 +766,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao deletar cartão:', err);
+      set({ persistenceError: 'Cartão removido apenas deste dispositivo; não foi possível atualizar o banco.' });
     }
 
     set(state => {
@@ -776,6 +798,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao adicionar meta:', err);
+      set({ persistenceError: 'Meta salva apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -803,6 +826,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao atualizar meta:', err);
+      set({ persistenceError: 'Meta atualizada apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
@@ -822,6 +846,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao deletar meta:', err);
+      set({ persistenceError: 'Meta removida apenas deste dispositivo; não foi possível atualizar o banco.' });
     }
 
     set(state => {
@@ -847,6 +872,7 @@ export const useStore = create<StoreState>((set, get) => ({
       if (error) throw error;
     } catch (err) {
       console.error('Erro ao contribuir à meta:', err);
+      set({ persistenceError: 'Contribuição salva apenas neste dispositivo; não foi possível gravar no banco.' });
     }
 
     set(state => {
