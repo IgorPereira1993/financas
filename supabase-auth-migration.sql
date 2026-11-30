@@ -3,6 +3,53 @@
 
 begin;
 
+alter table public.users
+  add column if not exists email text,
+  add column if not exists username text,
+  add column if not exists family_id uuid references public.families(id) on delete cascade,
+  add column if not exists family_key text,
+  add column if not exists auth_user_id uuid references auth.users(id) on delete cascade;
+
+do $$
+declare
+  family_id_value uuid;
+  family_key_value text;
+  role_constraint record;
+begin
+  if exists (select 1 from public.users where family_id is null) then
+    loop
+      family_key_value := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+      exit when not exists (
+        select 1 from public.families where upper(invite_code) = family_key_value
+      );
+    end loop;
+
+    insert into public.families (name, invite_code)
+    values ('Família existente', family_key_value)
+    returning id into family_id_value;
+
+    update public.users
+    set family_id = family_id_value,
+        family_key = family_key_value
+    where family_id is null;
+  end if;
+
+  for role_constraint in
+    select conname
+    from pg_constraint
+    where conrelid = 'public.users'::regclass
+      and contype = 'c'
+      and pg_get_constraintdef(oid) ilike '%role%'
+  loop
+    execute format('alter table public.users drop constraint %I', role_constraint.conname);
+  end loop;
+
+  alter table public.users
+    add constraint users_role_check
+    check (role in ('owner', 'member', 'custom', 'husband', 'wife'));
+end;
+$$;
+
 do $$
 declare
   old_policy record;
@@ -23,9 +70,6 @@ begin
   end loop;
 end;
 $$;
-
-alter table public.users
-  add column if not exists auth_user_id uuid references auth.users(id) on delete cascade;
 
 create unique index if not exists users_auth_user_id_key
   on public.users(auth_user_id)
@@ -79,6 +123,7 @@ declare
   selected_role text;
   display_name text;
   username_value text;
+  profile_id_type oid;
 begin
   if new.email_confirmed_at is null then
     return new;
@@ -140,20 +185,39 @@ begin
     selected_role := 'owner';
   end if;
 
-  insert into public.users (
-    id, auth_user_id, family_id, name, email, username, family_key, role, avatar, color
-  ) values (
-    new.id,
-    new.id,
-    selected_family_id,
-    coalesce(display_name, split_part(new.email, '@', 1)),
-    lower(new.email),
-    username_value,
-    selected_family_key,
-    selected_role,
-    '👤',
-    '#3b82f6'
-  );
+  select atttypid into profile_id_type
+  from pg_attribute
+  where attrelid = 'public.users'::regclass
+    and attname = 'id'
+    and not attisdropped;
+
+  if profile_id_type = 'uuid'::regtype then
+    insert into public.users (
+      id, auth_user_id, family_id, name, email, username, family_key, role, avatar, color
+    ) values (
+      new.id,
+      new.id,
+      selected_family_id,
+      coalesce(display_name, split_part(new.email, '@', 1)),
+      lower(new.email),
+      username_value,
+      selected_family_key,
+      selected_role,
+      '👤',
+      '#3b82f6'
+    );
+  else
+    execute '
+      insert into public.users (
+        id, auth_user_id, family_id, name, email, username, family_key, role, avatar, color
+      ) values (
+        $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10
+      )'
+      using new.id, new.id, selected_family_id,
+        coalesce(display_name, split_part(new.email, '@', 1)),
+        lower(new.email), username_value, selected_family_key, selected_role,
+        '👤', '#3b82f6';
+  end if;
 
   return new;
 end;
@@ -237,3 +301,9 @@ end;
 $$;
 
 commit;
+
+select name as family_name, invite_code as legacy_family_invite_code
+from public.families
+where name = 'Família existente'
+order by created_at desc
+limit 1;

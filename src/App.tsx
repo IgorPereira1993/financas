@@ -15,7 +15,9 @@ import SettingsPage from './components/SettingsPage';
 
 export default function App() {
   const { currentUser, authReady, initializeAuth, expenses, cards, goals, settings, persistenceError, clearPersistenceError } = useStore();
-  const [currentPage, setCurrentPage] = useState<Page>('dashboard');
+  const [currentPage, setCurrentPage] = useState<Page>(() =>
+    new URLSearchParams(window.location.search).has('resetPassword') ? 'settings' : 'dashboard'
+  );
   const dark = settings.darkMode;
 
   // Sincronizar dados quando internet volta

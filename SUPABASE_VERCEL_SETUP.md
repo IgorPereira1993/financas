@@ -11,6 +11,8 @@ Os arquivos SQL devem ser executados no SQL Editor do projeto Supabase:
 5. Em `Authentication > URL Configuration`, configure a URL de produção e adicione URLs locais/de preview necessárias em Redirect URLs.
 6. Mantenha a confirmação de e-mail ativada em `Authentication > Providers > Email`.
 
+Para bancos antigos nos quais `users.family_id` ainda não existe, a migração adiciona as colunas necessárias e agrupa os perfis legados sem família em uma família de migração. Ao final, o SQL Editor mostra a chave de convite `legacy_family_invite_code`; guarde-a e informe-a no cadastro Auth para vincular novas contas aos perfis e transações antigos.
+
 O schema inclui as tabelas:
 - `users`
 - `categories`
