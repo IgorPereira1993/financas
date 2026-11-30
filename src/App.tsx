@@ -14,12 +14,16 @@ import CalendarPage from './components/CalendarPage';
 import SettingsPage from './components/SettingsPage';
 
 export default function App() {
-  const { currentUser, expenses, cards, goals, settings, persistenceError, clearPersistenceError } = useStore();
+  const { currentUser, authReady, initializeAuth, expenses, cards, goals, settings, persistenceError, clearPersistenceError } = useStore();
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const dark = settings.darkMode;
 
   // Sincronizar dados quando internet volta
   useSyncOnline();
+
+  useEffect(() => {
+    void initializeAuth();
+  }, [initializeAuth]);
 
   // Apply dark mode to document
   useEffect(() => {
@@ -63,6 +67,10 @@ export default function App() {
 
     return list;
   }, [expenses, cards, goals]);
+
+  if (!authReady) {
+    return <div className="min-h-screen flex items-center justify-center text-sm text-gray-500">Verificando sessão...</div>;
+  }
 
   if (!currentUser) {
     return (

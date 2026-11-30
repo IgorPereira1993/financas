@@ -9,7 +9,7 @@ import {
 } from '../services/supabaseService';
 import type {
   User, Income, Expense, CreditCard, FinancialGoal,
-  Category, InstallmentGroup, AppSettings, UserRole
+  Category, InstallmentGroup, AppSettings
 } from '../types';
 
 const DEFAULT_CATEGORIES: Category[] = [
@@ -62,21 +62,38 @@ function describeDatabaseError(error: { code?: string; message: string; details?
   ].filter(Boolean).join(' — ');
 }
 
+function mapProfile(row: Record<string, unknown>): User {
+  return {
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    email: typeof row.email === 'string' ? row.email : undefined,
+    username: typeof row.username === 'string' ? row.username : undefined,
+    familyId: typeof row.family_id === 'string' ? row.family_id : undefined,
+    familyKey: typeof row.family_key === 'string' ? row.family_key : undefined,
+    role: typeof row.role === 'string' ? row.role : 'member',
+    avatar: typeof row.avatar === 'string' ? row.avatar : '👤',
+    color: typeof row.color === 'string' ? row.color : '#3b82f6',
+  };
+}
+
 interface StoreState {
   // Auth
   currentUser: User | null;
+  authReady: boolean;
   persistenceError: string | null;
   clearPersistenceError: () => void;
   users: User[];
   familyId: string;
   familyKey: string;
+  initializeAuth: () => Promise<void>;
   login: (identifier: string, password: string) => Promise<boolean>;
-  logout: () => void;
-  bootstrapFamily: (args: { name: string; username: string; email?: string; password: string; familyName: string; familyKey: string }) => Promise<boolean>;
+  logout: () => Promise<void>;
+  bootstrapFamily: (args: { name: string; username: string; email?: string; password: string; familyName: string; familyKey: string }) => Promise<'authenticated' | 'confirmation-required' | false>;
+  requestPasswordReset: (email: string) => Promise<void>;
+  updatePassword: (password: string) => Promise<void>;
   resetAllData: () => Promise<void>;
   loadRemoteData: (userId: string) => Promise<void>;
-  createUser: (user: { name: string; username?: string; email?: string; familyId?: string; familyKey?: string; role: UserRole; password: string; avatar?: string; color?: string }) => Promise<boolean>;
-  updateUser: (id: string, data: Partial<User>) => void;
+  updateUser: (id: string, data: Partial<User>) => Promise<void>;
 
   // Data
   categories: Category[];
@@ -112,16 +129,16 @@ interface StoreState {
   updateGoal: (id: string, goal: Partial<FinancialGoal>) => void;
   deleteGoal: (id: string) => void;
   contributeToGoal: (id: string, amount: number) => void;
-  loadRemoteData: (userId: string) => Promise<void>;
 }
 
 export const useStore = create<StoreState>((set, get) => ({
   currentUser: null,
+  authReady: false,
   persistenceError: null,
   clearPersistenceError: () => set({ persistenceError: null }),
-  users: loadFromStorage('users', DEFAULT_USERS),
-  familyId: loadFromStorage('familyId', ''),
-  familyKey: loadFromStorage('familyKey', ''),
+  users: DEFAULT_USERS,
+  familyId: '',
+  familyKey: '',
   categories: DEFAULT_CATEGORIES,
   incomes: loadFromStorage('incomes', []),
   expenses: loadFromStorage('expenses', []),
@@ -130,189 +147,153 @@ export const useStore = create<StoreState>((set, get) => ({
   installmentGroups: loadFromStorage('installmentGroups', []),
   settings: loadFromStorage('settings', { darkMode: false, currency: 'BRL', language: 'pt-BR' }),
 
-  login: async (identifier, password) => {
-    const { users, loadRemoteData } = get();
-    const normalizedIdentifier = String(identifier || '').trim().toLowerCase();
-    const matchesIdentifier = (u: User) => {
-      const email = (u.email || '').trim().toLowerCase();
-      const username = (u.username || '').trim().toLowerCase();
-      const name = (u.name || '').trim().toLowerCase();
-      const matchesEmail = email && normalizedIdentifier === email;
-      const matchesUsername = username && normalizedIdentifier === username;
-      const matchesName = name && normalizedIdentifier === name;
-      const matchesId = u.id === normalizedIdentifier;
-      const matchesRole = u.role === normalizedIdentifier;
-      return matchesEmail || matchesUsername || matchesName || matchesId || matchesRole;
-    };
-    const user = users.find(u => matchesIdentifier(u) && u.password === password);
+  initializeAuth: async () => {
+    try {
+      localStorage.removeItem('users');
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      if (!data.session) {
+        set({ currentUser: null, users: [], familyId: '', familyKey: '' });
+        return;
+      }
 
-    if (user) {
-      set({ currentUser: user });
-      loadRemoteData(user.id).catch(err => console.error('Erro ao carregar dados após login:', err));
-      return true;
-    }
-
-    let remoteUser: Record<string, unknown> | null = null;
-    const { data: emailMatch, error: emailError } = await supabase
-      .from('users')
-      .select('*')
-      .eq('email', normalizedIdentifier)
-      .maybeSingle();
-    if (emailError) throw emailError;
-    remoteUser = emailMatch;
-
-    if (!remoteUser) {
-      const { data: usernameMatch, error: usernameError } = await supabase
+      const { data: profile, error: profileError } = await supabase
         .from('users')
         .select('*')
-        .eq('username', normalizedIdentifier)
-        .maybeSingle();
-      if (usernameError) throw usernameError;
-      remoteUser = usernameMatch;
+        .eq('auth_user_id', data.session.user.id)
+        .single();
+      if (profileError) throw profileError;
+
+      const user = mapProfile(profile);
+      const { data: familyUsers, error: familyUsersError } = await supabase
+        .from('users')
+        .select('*')
+        .eq('family_id', user.familyId);
+      if (familyUsersError) throw familyUsersError;
+
+      const users = (familyUsers ?? []).map(row => mapProfile(row as Record<string, unknown>));
+      set({ currentUser: user, users, familyId: user.familyId || '', familyKey: user.familyKey || '' });
+      await get().loadRemoteData(user.id);
+    } catch (err) {
+      console.error('Erro ao restaurar sessão do Supabase:', err);
+      set({
+        currentUser: null,
+        users: [],
+        persistenceError: `Não foi possível carregar sua conta: ${err instanceof Error ? err.message : 'erro inesperado'}`,
+      });
+    } finally {
+      set({ authReady: true });
+    }
+  },
+
+  login: async (identifier, password) => {
+    const email = identifier.trim().toLowerCase();
+    set({ persistenceError: null });
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) {
+      if (error.message.includes('Email not confirmed')) {
+        set({ persistenceError: 'Confirme seu e-mail pelo link enviado antes de entrar.' });
+        return false;
+      }
+      if (error.message.includes('Invalid login credentials')) return false;
+      throw error;
+    }
+    if (!data.user) return false;
+
+    const { data: profile, error: profileError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('auth_user_id', data.user.id)
+      .single();
+    if (profileError) {
+      await supabase.auth.signOut();
+      throw profileError;
     }
 
-    if (!remoteUser || remoteUser.password !== password) return false;
-
-    const authenticatedUser: User = {
-      id: String(remoteUser.id),
-      name: String(remoteUser.name),
-      email: typeof remoteUser.email === 'string' ? remoteUser.email : undefined,
-      username: typeof remoteUser.username === 'string' ? remoteUser.username : undefined,
-      familyId: typeof remoteUser.family_id === 'string' ? remoteUser.family_id : undefined,
-      familyKey: typeof remoteUser.family_key === 'string' ? remoteUser.family_key : undefined,
-      role: typeof remoteUser.role === 'string' ? remoteUser.role : 'member',
-      password: String(remoteUser.password),
-      avatar: typeof remoteUser.avatar === 'string' ? remoteUser.avatar : '👤',
-      color: typeof remoteUser.color === 'string' ? remoteUser.color : '#3b82f6',
-    };
-    const updatedUsers = [...users.filter(existing => existing.id !== authenticatedUser.id), authenticatedUser];
-    const familyId = authenticatedUser.familyId || get().familyId;
-    const familyKey = authenticatedUser.familyKey || get().familyKey;
-
-    saveToStorage('users', updatedUsers);
-    saveToStorage('familyId', familyId);
-    saveToStorage('familyKey', familyKey);
-    set({ users: updatedUsers, familyId, familyKey, currentUser: authenticatedUser });
-    loadRemoteData(authenticatedUser.id).catch(err => console.error('Erro ao carregar dados após login:', err));
+    const user = mapProfile(profile);
+    set({ currentUser: user, familyId: user.familyId || '', familyKey: user.familyKey || '', persistenceError: null });
+    await get().loadRemoteData(user.id);
     return true;
   },
 
-  logout: () => set({ currentUser: null }),
+  logout: async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      set({ persistenceError: `Não foi possível encerrar a sessão: ${describeDatabaseError(error)}` });
+      return;
+    }
+    set({ currentUser: null, users: [], incomes: [], expenses: [], cards: [], goals: [], installmentGroups: [], familyId: '', familyKey: '', persistenceError: null });
+  },
 
   bootstrapFamily: async ({ name, username, email, password, familyName, familyKey }) => {
     const cleanName = name.trim();
-    const cleanUsername = (username || email || '').trim();
     const cleanEmail = (email || username || '').trim().toLowerCase();
-    const cleanFamilyKey = familyKey.trim();
-    const familyId = uuidv4();
+    const cleanFamilyName = familyName.trim();
+    const cleanFamilyKey = familyKey.trim().toUpperCase();
+    if (!cleanName || !cleanEmail || password.length < 8 || (!cleanFamilyKey && !cleanFamilyName)) return false;
+    set({ persistenceError: null });
 
-    if (!cleanName || !cleanEmail || !cleanFamilyKey || password.length < 6) return false;
-
-    const userAlreadyExists = get().users.some(u =>
-      (u.email || '').toLowerCase() === cleanEmail.toLowerCase() ||
-      (u.username || '').toLowerCase() === cleanUsername.toLowerCase() ||
-      u.name.toLowerCase() === cleanName.toLowerCase()
-    );
-    if (userAlreadyExists) return false;
-
-    const newUser: User = {
-      id: uuidv4(),
-      name: cleanName,
+    const { data, error } = await supabase.auth.signUp({
       email: cleanEmail,
-      username: cleanUsername.toLowerCase(),
-      familyId,
-      familyKey: cleanFamilyKey,
-      role: 'owner',
       password,
-      avatar: '👤',
-      color: '#3b82f6',
-    };
-
-    const { error: familyError } = await supabase
-      .from('families')
-      .insert([{ id: familyId, name: familyName.trim(), invite_code: cleanFamilyKey, created_by: newUser.id }]);
-    if (familyError) {
-      console.error('Erro ao criar família no Supabase:', familyError);
-      set({ persistenceError: `Falha ao salvar a família no Supabase: ${describeDatabaseError(familyError)}` });
+      options: {
+        emailRedirectTo: window.location.origin,
+        data: {
+          name: cleanName,
+          username: (username || cleanEmail.split('@')[0]).trim().toLowerCase(),
+          family_name: cleanFamilyName,
+          family_key: cleanFamilyKey || null,
+        },
+      },
+    });
+    if (error) {
+      set({ persistenceError: `Não foi possível criar a conta: ${describeDatabaseError(error)}` });
       return false;
     }
+    if (!data.session || !data.user) {
+      set({ persistenceError: null });
+      return 'confirmation-required';
+    }
 
-    const { error: userError } = await supabase
+    const { data: profile, error: profileError } = await supabase
       .from('users')
-      .insert([{ id: newUser.id, family_id: familyId, name: newUser.name, email: newUser.email, username: newUser.username, family_key: cleanFamilyKey, role: newUser.role, password: newUser.password, avatar: newUser.avatar, color: newUser.color }]);
-    if (userError) {
-      console.error('Erro ao criar usuário inicial no Supabase:', userError);
-      const { error: cleanupError } = await supabase.from('families').delete().eq('id', familyId);
-      if (cleanupError) console.error('Erro ao remover família criada sem usuário:', cleanupError);
-      set({ persistenceError: `Falha ao salvar o usuário no Supabase: ${describeDatabaseError(userError)}` });
+      .select('*')
+      .eq('auth_user_id', data.user.id)
+      .single();
+    if (profileError) {
+      await supabase.auth.signOut();
+      set({ persistenceError: `Conta criada, mas o perfil não foi criado: ${describeDatabaseError(profileError)}` });
       return false;
     }
 
-    const users = [newUser];
-    saveToStorage('users', users);
-    saveToStorage('familyId', familyId);
-    saveToStorage('familyKey', cleanFamilyKey);
-    set({ users, familyId, familyKey: cleanFamilyKey, currentUser: newUser, persistenceError: null });
-    return true;
+    const user = mapProfile(profile);
+    const { data: familyUsers, error: familyUsersError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('family_id', user.familyId);
+    if (familyUsersError) throw familyUsersError;
+
+    set({
+      currentUser: user,
+      users: (familyUsers ?? []).map(row => mapProfile(row as Record<string, unknown>)),
+      familyId: user.familyId || '',
+      familyKey: user.familyKey || '',
+      persistenceError: null,
+    });
+    await get().loadRemoteData(user.id);
+    return 'authenticated';
   },
 
-  createUser: async (userData) => {
-    const name = userData.name.trim();
-    const normalizedEmail = (userData.email || userData.username || '').trim().toLowerCase();
-    const usernameBase = (userData.username || normalizedEmail.split('@')[0] || name).trim();
-    const normalizedUsername = usernameBase.toLowerCase();
-    const familyId = (userData.familyId || get().familyId || '').trim();
-    const familyKey = (userData.familyKey || get().familyKey || '').trim();
-
-    if (!name || !normalizedEmail || !familyId || !familyKey || userData.password.length < 6) return false;
-
-    const alreadyExists = get().users.some(u =>
-      (u.email || '').toLowerCase() === normalizedEmail ||
-      (u.username || '').toLowerCase() === normalizedUsername ||
-      u.name.toLowerCase() === name.toLowerCase()
-    );
-    if (alreadyExists) return false;
-
-    const normalizedRole = typeof userData.role === 'string' && userData.role.trim() ? userData.role.trim() : 'member';
-    const role: UserRole = normalizedRole;
-    const avatar = userData.avatar || '👤';
-    const color = userData.color || '#8b5cf6';
-    const id = uuidv4();
-
-    const newUser: User = {
-      id,
-      name,
-      email: normalizedEmail,
-      username: normalizedUsername,
-      familyId,
-      familyKey,
-      role,
-      password: userData.password,
-      avatar,
-      color,
-    };
-
-    try {
-      const { error } = await supabase
-        .from('users')
-        .insert([{ id: newUser.id, name: newUser.name, email: newUser.email, username: newUser.username, family_id: newUser.familyId, family_key: newUser.familyKey, role: newUser.role, password: newUser.password, avatar: newUser.avatar, color: newUser.color }]);
-
-      if (error) throw error;
-    } catch (err) {
-      console.error('Erro ao criar usuário no Supabase:', err);
-      set({ persistenceError: 'Não foi possível salvar o usuário no banco. Tente novamente.' });
-      return false;
-    }
-
-    set(state => {
-      const users = [...state.users, newUser];
-      saveToStorage('users', users);
-      saveToStorage('familyId', state.familyId || familyId);
-      saveToStorage('familyKey', state.familyKey || familyKey);
-      return { users, familyId: state.familyId || familyId, familyKey: state.familyKey || familyKey, persistenceError: null };
+  requestPasswordReset: async (email) => {
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+      redirectTo: `${window.location.origin}/?resetPassword=1`,
     });
+    if (error) throw error;
+  },
 
-    return true;
+  updatePassword: async (password) => {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw error;
   },
 
   resetAllData: async () => {
@@ -320,19 +301,26 @@ export const useStore = create<StoreState>((set, get) => ({
     const userIds = users.map(u => u.id);
 
     try {
-      await Promise.all([
+      const results = await Promise.all([
         supabase.from('incomes').delete().in('user_id', userIds),
         supabase.from('expenses').delete().in('user_id', userIds),
         supabase.from('credit_cards').delete().in('user_id', userIds),
         supabase.from('financial_goals').delete().in('user_id', userIds),
         supabase.from('installment_groups').delete().in('user_id', userIds),
       ]);
+      const failedResult = results.find(result => result.error);
+      if (failedResult?.error) throw failedResult.error;
     } catch (err) {
       console.error('Erro ao limpar dados no Supabase:', err);
-      set({ persistenceError: 'Não foi possível limpar os dados no banco. Os dados locais foram removidos.' });
+      set({ persistenceError: 'Não foi possível limpar os dados no banco.' });
+      return;
     }
 
-    localStorage.clear();
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) throw signOutError;
+    for (const key of ['users', 'familyId', 'familyKey', 'incomes', 'expenses', 'cards', 'goals', 'installmentGroups']) {
+      localStorage.removeItem(key);
+    }
     set({
       currentUser: null,
       familyId: '',
@@ -344,10 +332,8 @@ export const useStore = create<StoreState>((set, get) => ({
       installmentGroups: [],
       settings: { darkMode: false, currency: 'BRL', language: 'pt-BR' },
       users: DEFAULT_USERS,
+      authReady: true,
     });
-    saveToStorage('users', DEFAULT_USERS);
-    saveToStorage('familyId', '');
-    saveToStorage('familyKey', '');
     saveToStorage('incomes', []);
     saveToStorage('expenses', []);
     saveToStorage('cards', []);
@@ -358,18 +344,40 @@ export const useStore = create<StoreState>((set, get) => ({
 
   loadRemoteData: async (userId) => {
     try {
-      const [incomes, expenses, cards, goals] = await Promise.all([
-        fetchIncomes(userId),
-        fetchExpenses(userId),
-        fetchCards(userId),
-        fetchGoals(userId),
-      ]);
+      const { data: currentProfile, error: profileError } = await supabase
+        .from('users')
+        .select('family_id')
+        .eq('id', userId)
+        .single();
+      if (profileError) throw profileError;
+
+      const { data: familyProfiles, error: familyProfilesError } = await supabase
+        .from('users')
+        .select('*')
+        .eq('family_id', currentProfile.family_id);
+      if (familyProfilesError) throw familyProfilesError;
+
+      const familyUsers = (familyProfiles ?? []).map(row => mapProfile(row as Record<string, unknown>));
+      const dataByUser = await Promise.all(familyUsers.map(async familyUser => {
+        const [incomes, expenses, cards, goals] = await Promise.all([
+          fetchIncomes(familyUser.id),
+          fetchExpenses(familyUser.id),
+          fetchCards(familyUser.id),
+          fetchGoals(familyUser.id),
+        ]);
+        return { incomes, expenses, cards, goals };
+      }));
+      const incomes = dataByUser.flatMap(data => data.incomes);
+      const expenses = dataByUser.flatMap(data => data.expenses);
+      const cards = dataByUser.flatMap(data => data.cards);
+      const goals = dataByUser.flatMap(data => data.goals);
+      const familyUserIds = new Set(familyUsers.map(familyUser => familyUser.id));
 
       const currentState = get();
-      const localIncomes = currentState.incomes.filter(item => item.userId === userId);
-      const localExpenses = currentState.expenses.filter(item => item.userId === userId);
-      const localCards = currentState.cards.filter(item => item.userId === userId);
-      const localGoals = currentState.goals.filter(item => item.userId === userId);
+      const localIncomes = currentState.incomes.filter(item => familyUserIds.has(item.userId));
+      const localExpenses = currentState.expenses.filter(item => familyUserIds.has(item.userId));
+      const localCards = currentState.cards.filter(item => familyUserIds.has(item.userId));
+      const localGoals = currentState.goals.filter(item => familyUserIds.has(item.userId));
 
       const mergedIncomes = [...localIncomes, ...incomes.filter(item => !localIncomes.some(local => local.id === item.id))];
       const mergedExpenses = [...localExpenses, ...expenses.filter(item => !localExpenses.some(local => local.id === item.id))];
@@ -381,7 +389,7 @@ export const useStore = create<StoreState>((set, get) => ({
       saveToStorage('cards', mergedCards);
       saveToStorage('goals', mergedGoals);
 
-      set({ incomes: mergedIncomes, expenses: mergedExpenses, cards: mergedCards, goals: mergedGoals });
+      set({ users: familyUsers, incomes: mergedIncomes, expenses: mergedExpenses, cards: mergedCards, goals: mergedGoals });
     } catch (err) {
       console.error('Erro ao carregar dados do Supabase:', err);
       set({ persistenceError: 'Não foi possível carregar os dados salvos no banco.' });
@@ -390,13 +398,15 @@ export const useStore = create<StoreState>((set, get) => ({
 
   updateUser: async (id, data) => {
     try {
+      if (get().currentUser?.id !== id) {
+        throw new Error('Só é permitido alterar o próprio perfil.');
+      }
       const { error } = await supabase
         .from('users')
         .update({
           name: data.name,
           avatar: data.avatar,
           color: data.color,
-          password: data.password,
         })
         .eq('id', id);
 
@@ -404,17 +414,13 @@ export const useStore = create<StoreState>((set, get) => ({
 
       set(state => {
         const users = state.users.map(u => u.id === id ? { ...u, ...data } : u);
-        saveToStorage('users', users);
-        return { users, currentUser: state.currentUser?.id === id ? { ...state.currentUser, ...data } : state.currentUser };
+        const currentUser = state.currentUser?.id === id ? { ...state.currentUser, ...data } : state.currentUser;
+        return { users, currentUser, persistenceError: null };
       });
     } catch (err) {
       console.error('Erro ao atualizar usuário:', err);
-      set({ persistenceError: 'Não foi possível atualizar o usuário no banco.' });
-      set(state => {
-        const users = state.users.map(u => u.id === id ? { ...u, ...data } : u);
-        saveToStorage('users', users);
-        return { users, currentUser: state.currentUser?.id === id ? { ...state.currentUser, ...data } : state.currentUser };
-      });
+      set({ persistenceError: `Não foi possível atualizar o perfil: ${err instanceof Error ? err.message : 'erro inesperado'}` });
+      throw err;
     }
   },
 
@@ -686,7 +692,7 @@ export const useStore = create<StoreState>((set, get) => ({
     const expense = state.expenses.find(e => e.id === id);
     if (!expense) return;
 
-    const newStatus = expense.status === 'paid' ? 'pending' : 'paid';
+    const newStatus: Expense['status'] = expense.status === 'paid' ? 'pending' : 'paid';
 
     try {
       const { error } = await supabase

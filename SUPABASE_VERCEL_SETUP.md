@@ -1,8 +1,17 @@
 # Supabase e Vercel
 
-## 1. Script SQL para criar o banco no Supabase
+## 1. Criar e proteger o banco no Supabase
 
-O arquivo `supabase-schema.sql` já foi criado no projeto. Ele contém as tabelas que correspondem às entidades do app:
+Os arquivos SQL devem ser executados no SQL Editor do projeto Supabase:
+
+1. Faça backup do banco antes de alterar tabelas existentes.
+2. Para um banco novo, execute `supabase-schema.sql` para criar as tabelas e categorias padrão.
+3. Configure e publique a nova versão do app no Vercel.
+4. Execute `supabase-auth-migration.sql` para configurar Supabase Auth, remover senhas legadas em texto puro e aplicar políticas RLS por família. Faça isso antes de voltar a usar o app; a versão anterior ainda dependia da coluna de senha.
+5. Em `Authentication > URL Configuration`, configure a URL de produção e adicione URLs locais/de preview necessárias em Redirect URLs.
+6. Mantenha a confirmação de e-mail ativada em `Authentication > Providers > Email`.
+
+O schema inclui as tabelas:
 - `users`
 - `categories`
 - `credit_cards`
@@ -10,22 +19,11 @@ O arquivo `supabase-schema.sql` já foi criado no projeto. Ele contém as tabela
 - `expenses`
 - `installment_groups`
 - `financial_goals`
+- `families`
 
-### Como usar
-1. Acesse o painel do Supabase em https://app.supabase.com.
-2. Crie um novo projeto e aguarde a provisão.
-3. No projeto, abra `SQL Editor`.
-4. Copie e cole o conteúdo de `supabase-schema.sql`.
-5. Execute a query para criar as tabelas.
+O arquivo de migração preserva IDs e referências de usuários existentes por e-mail. Quando um usuário legado confirmar o e-mail ao criar uma conta no Auth, o perfil correspondente é vinculado; transações existentes mantêm seus IDs de usuário. A senha antiga é removida e cada pessoa define uma nova senha no Supabase Auth.
 
-> Opcional: se quiser usar o CLI do Supabase, instale-o com `npm install -g supabase`.
-
-Exemplo de uso do CLI:
-```powershell
-supabase login
-supabase link --project-ref <PROJECT_REF>
-# Depois abra o arquivo supabase-schema.sql e execute manualmente no editor do Supabase.
-```
+**Não desative RLS e não crie políticas públicas `WITH CHECK (true)`.** O app usa a sessão Supabase Auth e as políticas limitam operações aos membros da mesma família.
 
 ---
 
@@ -61,6 +59,8 @@ No dashboard do Vercel, adicione as variáveis em `Project Settings > Environmen
 
 > No app do Vite, as variáveis devem começar com `VITE_` para serem acessíveis no runtime.
 
+Use somente a chave `anon`/publishable no frontend. Nunca coloque a `service_role` no Vercel como variável `VITE_*`.
+
 ### Passo 5: Versionamento no Vercel
 O Vercel faz versionamento automaticamente com o Git:
 - `main` (ou `master`) normalmente vira a produção
@@ -77,4 +77,4 @@ Se quiser controlar versões manualmente:
 ## Dica rápida
 - Para rodar localmente: `npm install` e `npm run dev`
 - Para deploy automático: fazer push para o Git conectado ao Vercel
-- Para usar banco Supabase: crie o schema com `supabase-schema.sql` e configure as variáveis no Vercel
+- Para usar banco Supabase: execute os dois arquivos SQL na ordem descrita e configure as variáveis no Vercel

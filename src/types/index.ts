@@ -8,7 +8,6 @@ export interface User {
   familyId?: string;
   familyKey?: string;
   role: UserRole;
-  password: string;
   avatar: string;
   color: string;
 }

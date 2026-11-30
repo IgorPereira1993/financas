@@ -13,8 +13,10 @@ export default function LoginPage() {
   const [familyCode, setFamilyCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [showSetupForm, setShowSetupForm] = useState(false);
   const login = useStore(s => s.login);
+  const requestPasswordReset = useStore(s => s.requestPasswordReset);
   const settings = useStore(s => s.settings);
   const dark = settings.darkMode;
 
@@ -25,22 +27,24 @@ export default function LoginPage() {
     const cleanEmail = email.trim();
     const cleanUsername = username.trim() || cleanEmail.split('@')[0] || 'familia';
     const cleanFamilyName = familyName.trim();
-    const cleanFamilyCode = familyCode.trim() || Math.random().toString(36).substring(2, 8).toUpperCase();
+    const cleanFamilyCode = familyCode.trim().toUpperCase();
 
-    if (!cleanName || !cleanEmail || !cleanFamilyName) {
-      setError('Preencha nome, e-mail e nome da família.');
+    if (!cleanName || !cleanEmail || (!cleanFamilyCode && !cleanFamilyName)) {
+      setError('Preencha nome, e-mail e informe o nome da família ou uma chave de convite.');
       return;
     }
     if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
       setError('Informe um e-mail válido para o acesso inicial.');
       return;
     }
-    if (password.length < 6) {
-      setError('A senha deve ter pelo menos 6 caracteres.');
+    if (password.length < 8) {
+      setError('A senha deve ter pelo menos 8 caracteres.');
       return;
     }
 
     try {
+      setError('');
+      setNotice('');
       const ok = await bootstrapFamily({
         name: cleanName,
         username: cleanUsername,
@@ -50,8 +54,10 @@ export default function LoginPage() {
         familyKey: cleanFamilyCode,
       });
 
-      if (!ok) {
-        setError('Esse usuário já existe, os dados são inválidos ou não foi possível salvar no banco.');
+      if (ok === 'confirmation-required') {
+        setNotice('Conta criada. Confirme seu e-mail pelo link enviado para concluir o cadastro e entrar.');
+      } else if (!ok) {
+        setError(useStore.getState().persistenceError || 'Não foi possível criar a conta. Verifique os dados e tente novamente.');
       }
     } catch (err) {
       console.error('Erro ao salvar acesso inicial:', err);
@@ -71,6 +77,8 @@ export default function LoginPage() {
     }
 
     try {
+      setError('');
+      setNotice('');
       const ok = await login(cleanUsername, password);
       if (!ok) {
         setError('Usuário ou senha inválidos.');
@@ -81,10 +89,20 @@ export default function LoginPage() {
     }
   };
 
-  const handleQuickSelect = (user: { username?: string; name: string }) => {
-    setUsername(user.username || user.name);
-    setPassword('');
-    setError('');
+  const handlePasswordReset = async () => {
+    const cleanEmail = username.trim().toLowerCase();
+    if (!cleanEmail) {
+      setError('Informe seu e-mail para receber o link de redefinição.');
+      return;
+    }
+    try {
+      await requestPasswordReset(cleanEmail);
+      setError('');
+      setNotice('Se o e-mail estiver cadastrado, enviaremos um link para redefinir a senha.');
+    } catch (err) {
+      console.error('Erro ao solicitar redefinição de senha:', err);
+      setError('Não foi possível solicitar a redefinição agora. Tente novamente.');
+    }
   };
 
   return (
@@ -125,7 +143,7 @@ export default function LoginPage() {
 
                 <div>
                   <label className="block text-sm font-medium mb-2 text-gray-700">E-mail para login</label>
-                  <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Ex: joao@email.com" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
+                  <input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Ex: joao@email.com" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
                 </div>
 
                 <div>
@@ -135,23 +153,24 @@ export default function LoginPage() {
 
                 <div>
                   <label className="block text-sm font-medium mb-2 text-gray-700">Nome da família</label>
-                  <input value={familyName} onChange={e => setFamilyName(e.target.value)} placeholder="Ex: Silva" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
+                  <input value={familyName} onChange={e => setFamilyName(e.target.value)} placeholder="Obrigatório para criar uma família nova" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium mb-2 text-gray-700">Chave da família</label>
-                  <input value={familyCode} onChange={e => setFamilyCode(e.target.value.toUpperCase())} placeholder="Ex: FAMILIA123" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 uppercase" />
+                  <label className="block text-sm font-medium mb-2 text-gray-700">Chave de convite (opcional)</label>
+                  <input value={familyCode} onChange={e => setFamilyCode(e.target.value.toUpperCase())} placeholder="Informe para entrar em uma família existente" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 uppercase" />
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium mb-2 text-gray-700">Senha</label>
+                  <label className="block text-sm font-medium mb-2 text-gray-700">Senha (mínimo 8 caracteres)</label>
                   <div className="relative">
-                    <input type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} placeholder="Mínimo 6 caracteres" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 pr-12" />
+                    <input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Mínimo 8 caracteres" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 pr-12" />
                     <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500">{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
                   </div>
                 </div>
 
                 {error && <p className="text-red-500 text-xs">{error}</p>}
+                {notice && <p role="status" className="text-green-600 text-xs">{notice}</p>}
 
                 <button onClick={handleCreateFamily} className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 transition-all duration-200 shadow-lg shadow-blue-200">
                   Criar acesso inicial
@@ -166,14 +185,15 @@ export default function LoginPage() {
 
               <div className="mb-4">
                 <label className={`block text-sm font-medium mb-2 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>
-                  E-mail ou usuário
+                  E-mail
                 </label>
                 <input
-                  type="text"
+                  type="email"
+                  autoComplete="email"
                   value={username}
                   onChange={e => { setUsername(e.target.value); setError(''); }}
                   onKeyDown={e => e.key === 'Enter' && handleLogin()}
-                  placeholder="Digite seu e-mail ou usuário"
+                  placeholder="Digite seu e-mail"
                   className={`w-full px-4 py-3 rounded-xl border outline-none transition-all ${
                     dark
                       ? 'bg-gray-800 border-gray-600 text-white placeholder-gray-400 focus:border-blue-500'
@@ -189,6 +209,7 @@ export default function LoginPage() {
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
                     value={password}
                     onChange={e => { setPassword(e.target.value); setError(''); }}
                     onKeyDown={e => e.key === 'Enter' && handleLogin()}
@@ -208,15 +229,20 @@ export default function LoginPage() {
                   </button>
                 </div>
                 {error && <p className="text-red-500 text-xs mt-2">{error}</p>}
+                {notice && <p role="status" className="text-green-600 text-xs mt-2">{notice}</p>}
               </div>
 
               <button onClick={handleLogin} className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 transition-all duration-200 shadow-lg shadow-blue-200">
                 Entrar
               </button>
 
+              <button type="button" onClick={handlePasswordReset} className={`w-full mt-3 text-sm font-medium ${dark ? 'text-blue-300' : 'text-blue-600'}`}>
+                Esqueci minha senha
+              </button>
+
               <button
                 type="button"
-                onClick={() => { setShowSetupForm(true); setError(''); }}
+                onClick={() => { setShowSetupForm(true); setError(''); setNotice(''); }}
                 className={`w-full mt-3 py-3 rounded-xl border font-semibold transition-all ${dark ? 'border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700' : 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100'}`}
               >
                 Criar primeiro acesso
