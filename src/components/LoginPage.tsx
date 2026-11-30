@@ -15,7 +15,9 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showSetupForm, setShowSetupForm] = useState(false);
+  const [canResendConfirmation, setCanResendConfirmation] = useState(false);
   const login = useStore(s => s.login);
+  const resendConfirmation = useStore(s => s.resendConfirmation);
   const requestPasswordReset = useStore(s => s.requestPasswordReset);
   const settings = useStore(s => s.settings);
   const dark = settings.darkMode;
@@ -45,6 +47,7 @@ export default function LoginPage() {
     try {
       setError('');
       setNotice('');
+      setCanResendConfirmation(false);
       const ok = await bootstrapFamily({
         name: cleanName,
         username: cleanUsername,
@@ -55,13 +58,31 @@ export default function LoginPage() {
       });
 
       if (ok === 'confirmation-required') {
-        setNotice('Conta criada. Confirme seu e-mail pelo link enviado para concluir o cadastro e entrar.');
+        setCanResendConfirmation(true);
+        setNotice('Se este cadastro ainda não foi confirmado, use o link do e-mail. Se já confirmou, entre com seu e-mail e senha ou redefina a senha.');
       } else if (!ok) {
         setError(useStore.getState().persistenceError || 'Não foi possível criar a conta. Verifique os dados e tente novamente.');
       }
     } catch (err) {
       console.error('Erro ao salvar acesso inicial:', err);
       setError('Não foi possível salvar no banco. Verifique sua conexão e tente novamente.');
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      setError('Informe o e-mail usado no cadastro.');
+      return;
+    }
+
+    try {
+      await resendConfirmation(cleanEmail);
+      setError('');
+      setNotice('Solicitação enviada. Verifique sua caixa de entrada e a pasta de spam.');
+    } catch (err) {
+      console.error('Erro ao reenviar confirmação de e-mail:', err);
+      setError(`Não foi possível reenviar a confirmação: ${err instanceof Error ? err.message : 'erro inesperado'}`);
     }
   };
 
@@ -143,7 +164,7 @@ export default function LoginPage() {
 
                 <div>
                   <label className="block text-sm font-medium mb-2 text-gray-700">E-mail para login</label>
-                  <input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Ex: joao@email.com" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
+                  <input type="email" autoComplete="email" value={email} onChange={e => { setEmail(e.target.value); setCanResendConfirmation(false); }} placeholder="Ex: joao@email.com" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
                 </div>
 
                 <div>
@@ -171,6 +192,12 @@ export default function LoginPage() {
 
                 {error && <p className="text-red-500 text-xs">{error}</p>}
                 {notice && <p role="status" className="text-green-600 text-xs">{notice}</p>}
+
+                {canResendConfirmation && (
+                  <button type="button" onClick={handleResendConfirmation} className="w-full text-sm font-medium text-blue-600 hover:text-blue-700 underline">
+                    Reenviar e-mail de confirmação
+                  </button>
+                )}
 
                 <button onClick={handleCreateFamily} className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 transition-all duration-200 shadow-lg shadow-blue-200">
                   Criar acesso inicial

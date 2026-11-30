@@ -89,6 +89,7 @@ interface StoreState {
   login: (identifier: string, password: string) => Promise<boolean>;
   logout: () => Promise<void>;
   bootstrapFamily: (args: { name: string; username: string; email?: string; password: string; familyName: string; familyKey: string }) => Promise<'authenticated' | 'confirmation-required' | false>;
+  resendConfirmation: (email: string) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
   resetAllData: () => Promise<void>;
@@ -287,6 +288,15 @@ export const useStore = create<StoreState>((set, get) => ({
   requestPasswordReset: async (email) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
       redirectTo: `${window.location.origin}/?resetPassword=1`,
+    });
+    if (error) throw error;
+  },
+
+  resendConfirmation: async (email) => {
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: email.trim().toLowerCase(),
+      options: { emailRedirectTo: window.location.origin },
     });
     if (error) throw error;
   },
