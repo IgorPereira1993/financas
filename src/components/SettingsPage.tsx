@@ -8,18 +8,18 @@ export default function SettingsPage() {
 
   const [newUser, setNewUser] = useState({
     name: '',
+    email: '',
+    username: '',
     password: '',
     confirmPassword: '',
-    role: 'husband' as 'husband' | 'wife',
-    avatar: '👨',
+    role: '',
+    avatar: '👤',
   });
   const [passwords, setPasswords] = useState<Record<string, { current: string; new1: string; new2: string; show: boolean }>>({
-    'user-husband': { current: '', new1: '', new2: '', show: false },
-    'user-wife': { current: '', new1: '', new2: '', show: false },
+    'user-default': { current: '', new1: '', new2: '', show: false },
   });
   const [names, setNames] = useState<Record<string, string>>({
-    'user-husband': users.find(u => u.id === 'user-husband')?.name || 'Marido',
-    'user-wife': users.find(u => u.id === 'user-wife')?.name || 'Esposa',
+    'user-default': users.find(u => u.id === 'user-default')?.name || 'Pessoa',
   });
   const [feedback, setFeedback] = useState<Record<string, string>>({});
   const [showReset, setShowReset] = useState(false);
@@ -41,7 +41,7 @@ export default function SettingsPage() {
     const user = users.find(u => u.id === userId);
     if (!user) return;
     if (user.password !== current) { showFeedback(userId, 'Senha atual incorreta'); return; }
-    if (new1.length < 4) { showFeedback(userId, 'Nova senha deve ter ao menos 4 caracteres'); return; }
+    if (new1.length < 6) { showFeedback(userId, 'Nova senha deve ter ao menos 6 caracteres'); return; }
     if (new1 !== new2) { showFeedback(userId, 'As senhas não coincidem'); return; }
     updateUser(userId, { password: new1 });
     setPasswords(p => ({ ...p, [userId]: { current: '', new1: '', new2: '', show: false } }));
@@ -50,12 +50,23 @@ export default function SettingsPage() {
 
   const handleCreateUser = async () => {
     const name = newUser.name.trim();
+    const email = newUser.email.trim().toLowerCase();
+    const username = (newUser.username || email.split('@')[0] || name).trim();
+
     if (!name) {
       setFeedback(f => ({ ...f, createUser: 'Informe o nome do usuário.' }));
       return;
     }
-    if (newUser.password.length < 4) {
-      setFeedback(f => ({ ...f, createUser: 'A senha deve ter pelo menos 4 caracteres.' }));
+    if (!email || !email.includes('@') || !email.includes('.')) {
+      setFeedback(f => ({ ...f, createUser: 'Informe um e-mail válido para login.' }));
+      return;
+    }
+    if (users.some(user => (user.email || user.username || user.name).toLowerCase() === email.toLowerCase())) {
+      setFeedback(f => ({ ...f, createUser: 'Esse e-mail já está vinculado a outro usuário.' }));
+      return;
+    }
+    if (newUser.password.length < 6) {
+      setFeedback(f => ({ ...f, createUser: 'A senha deve ter pelo menos 6 caracteres.' }));
       return;
     }
     if (newUser.password !== newUser.confirmPassword) {
@@ -65,14 +76,18 @@ export default function SettingsPage() {
 
     const created = await createUser({
       name,
-      role: newUser.role,
+      username,
+      email,
+      familyId: useStore.getState().familyId || undefined,
+      familyKey: useStore.getState().familyKey,
+      role: newUser.role || 'member',
       password: newUser.password,
       avatar: newUser.avatar,
-      color: newUser.role === 'husband' ? '#3b82f6' : '#ec4899',
+      color: '#8b5cf6',
     });
 
     if (created) {
-      setNewUser({ name: '', password: '', confirmPassword: '', role: 'husband', avatar: '👨' });
+      setNewUser({ name: '', email: '', username: '', password: '', confirmPassword: '', role: '', avatar: '👤' });
       setFeedback(f => ({ ...f, createUser: 'Usuário criado com sucesso.' }));
       setTimeout(() => setFeedback(f => ({ ...f, createUser: '' })), 3000);
     } else {
@@ -86,6 +101,11 @@ export default function SettingsPage() {
   };
 
   const card = `rounded-2xl ${dark ? 'bg-gray-900 border-gray-800' : 'bg-white border-gray-100'} border shadow-sm p-5`;
+  const getRoleLabel = (user: typeof users[number]) => {
+    if (user.role === 'husband') return 'Marido';
+    if (user.role === 'wife') return 'Esposa';
+    return 'Pessoa';
+  };
 
   const PasswordInput = ({ value, onChange, placeholder, userId }: { value: string; onChange: (v: string) => void; placeholder: string; userId: string }) => (
     <div className="relative">
@@ -127,7 +147,7 @@ export default function SettingsPage() {
             </div>
             <div>
               <h2 className={`font-bold ${dark ? 'text-white' : 'text-gray-800'}`}>{user.name}</h2>
-              <p className="text-xs" style={{ color: user.color }}>{user.role === 'husband' ? 'Marido' : 'Esposa'}</p>
+              <p className="text-xs" style={{ color: user.color }}>{getRoleLabel(user)}</p>
             </div>
             {currentUser?.id === user.id && (
               <span className={`ml-auto text-xs px-2 py-1 rounded-full ${dark ? 'bg-blue-900/40 text-blue-300' : 'bg-blue-100 text-blue-600'}`}>
@@ -189,6 +209,10 @@ export default function SettingsPage() {
           <h2 className={`font-bold ${dark ? 'text-white' : 'text-gray-800'}`}>Criar Usuário</h2>
         </div>
 
+        <div className="mb-4 text-xs text-blue-600 font-medium">
+          Chave da família: {useStore.getState().familyKey || 'não definida'}
+        </div>
+
         <div className="space-y-3">
           <div>
             <label className={`block text-xs font-medium mb-1.5 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>Nome</label>
@@ -201,27 +225,33 @@ export default function SettingsPage() {
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={`block text-xs font-medium mb-1.5 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>Tipo</label>
-              <select
-                value={newUser.role}
-                onChange={e => {
-                  const role = e.target.value as 'husband' | 'wife';
-                  setNewUser(u => ({ ...u, role, avatar: role === 'husband' ? '👨' : '👩' }));
-                }}
-                className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${dark ? 'bg-gray-800 border-gray-700 text-white' : 'bg-gray-50 border-gray-200'}`}
-              >
-                <option value="husband">Marido</option>
-                <option value="wife">Esposa</option>
-              </select>
+            <div className="col-span-2">
+              <label className={`block text-xs font-medium mb-1.5 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>E-mail</label>
+              <input
+                type="email"
+                value={newUser.email}
+                onChange={e => setNewUser(u => ({ ...u, email: e.target.value }))}
+                placeholder="Ex: joao@email.com"
+                className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${dark ? 'bg-gray-800 border-gray-700 text-white placeholder-gray-500' : 'bg-gray-50 border-gray-200'}`}
+              />
             </div>
 
-            <div>
+            <div className="col-span-2">
+              <label className={`block text-xs font-medium mb-1.5 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>Tipo / Papel</label>
+              <input
+                value={newUser.role}
+                onChange={e => setNewUser(u => ({ ...u, role: e.target.value }))}
+                placeholder="Ex: Pai, Mãe, Filho, Outro"
+                className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${dark ? 'bg-gray-800 border-gray-700 text-white placeholder-gray-500' : 'bg-gray-50 border-gray-200'}`}
+              />
+            </div>
+
+            <div className="col-span-2">
               <label className={`block text-xs font-medium mb-1.5 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>Avatar</label>
               <input
                 value={newUser.avatar}
                 maxLength={2}
-                onChange={e => setNewUser(u => ({ ...u, avatar: e.target.value || '👨' }))}
+                onChange={e => setNewUser(u => ({ ...u, avatar: e.target.value || '👤' }))}
                 className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${dark ? 'bg-gray-800 border-gray-700 text-white' : 'bg-gray-50 border-gray-200'}`}
               />
             </div>

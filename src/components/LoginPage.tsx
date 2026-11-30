@@ -1,25 +1,81 @@
 import { useState } from 'react';
 import { useStore } from '../store/useStore';
-import { Eye, EyeOff, TrendingUp } from 'lucide-react';
+import { Eye, EyeOff, TrendingUp, ShieldCheck } from 'lucide-react';
 
 export default function LoginPage() {
   const users = useStore(s => s.users);
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const familyKey = useStore(s => s.familyKey);
+  const bootstrapFamily = useStore(s => s.bootstrapFamily);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [familyName, setFamilyName] = useState('');
+  const [familyCode, setFamilyCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [showSetupForm, setShowSetupForm] = useState(users.length === 0);
   const login = useStore(s => s.login);
   const settings = useStore(s => s.settings);
   const dark = settings.darkMode;
 
-  const handleLogin = () => {
-    if (!selectedUserId) { setError('Selecione um usuário'); return; }
-    const ok = login(selectedUserId, password);
-    if (!ok) { setError('Senha incorreta. Tente novamente.'); }
+  const isSetupMode = users.length === 0 || showSetupForm;
+
+  const handleCreateFamily = () => {
+    const cleanName = name.trim();
+    const cleanEmail = email.trim();
+    const cleanUsername = username.trim() || cleanEmail.split('@')[0] || 'familia';
+    const cleanFamilyName = familyName.trim();
+    const cleanFamilyCode = familyCode.trim() || Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    if (!cleanName || !cleanEmail || !cleanFamilyName) {
+      setError('Preencha nome, e-mail e nome da família.');
+      return;
+    }
+    if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+      setError('Informe um e-mail válido para o acesso inicial.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('A senha deve ter pelo menos 6 caracteres.');
+      return;
+    }
+
+    const ok = bootstrapFamily({
+      name: cleanName,
+      username: cleanUsername,
+      email: cleanEmail,
+      password,
+      familyName: cleanFamilyName,
+      familyKey: cleanFamilyCode,
+    });
+
+    if (!ok) {
+      setError('Esse usuário já existe ou os dados são inválidos.');
+      return;
+    }
   };
 
-  const handleSelect = (userId: string) => {
-    setSelectedUserId(userId);
+  const handleLogin = () => {
+    const cleanUsername = username.trim();
+    if (!cleanUsername) {
+      setError('Informe o nome de usuário.');
+      return;
+    }
+    if (!password) {
+      setError('Informe a senha.');
+      return;
+    }
+
+    const ok = login(cleanUsername, password);
+    if (!ok) {
+      setError('Usuário ou senha inválidos.');
+      return;
+    }
+  };
+
+  const handleQuickSelect = (user: { username?: string; name: string }) => {
+    setUsername(user.username || user.name);
     setPassword('');
     setError('');
   };
@@ -27,7 +83,6 @@ export default function LoginPage() {
   return (
     <div className={`min-h-screen flex items-center justify-center p-4 ${dark ? 'bg-gray-950' : 'bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50'}`}>
       <div className={`w-full max-w-md rounded-3xl shadow-2xl overflow-hidden ${dark ? 'bg-gray-900' : 'bg-white'}`}>
-        {/* Header */}
         <div className="bg-gradient-to-r from-blue-600 to-indigo-700 p-8 text-center">
           <div className="flex items-center justify-center gap-3 mb-3">
             <div className="bg-white/20 rounded-2xl p-3">
@@ -39,85 +94,134 @@ export default function LoginPage() {
         </div>
 
         <div className="p-8">
-          <p className={`text-center text-sm font-medium mb-6 ${dark ? 'text-gray-300' : 'text-gray-600'}`}>
-            Quem está acessando?
-          </p>
+          {isSetupMode ? (
+            <>
+              <div className="flex items-center justify-between gap-2 mb-4 text-blue-600">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck size={18} />
+                  <p className="font-semibold text-sm">Criar primeiro acesso da família</p>
+                </div>
+                {users.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSetupForm(false)}
+                    className="text-xs font-medium text-blue-600 hover:text-blue-700 underline"
+                  >
+                    Voltar ao login
+                  </button>
+                )}
+              </div>
 
-          {/* User Selection */}
-          <div className="grid grid-cols-2 gap-4 mb-6">
-            {users.map(user => {
-              const isSelected = selectedUserId === user.id;
-              const isHusband = user.role === 'husband';
-              return (
-                <button
-                  key={user.id}
-                  onClick={() => handleSelect(user.id)}
-                  className={`flex flex-col items-center gap-3 p-5 rounded-2xl border-2 transition-all duration-200 cursor-pointer ${
-                    isSelected
-                      ? isHusband
-                        ? 'border-blue-500 bg-blue-50 shadow-md scale-105'
-                        : 'border-pink-500 bg-pink-50 shadow-md scale-105'
-                      : dark
-                      ? 'border-gray-700 bg-gray-800 hover:border-blue-400'
-                      : 'border-gray-200 bg-gray-50 hover:border-blue-300 hover:bg-blue-50'
-                  }`}
-                >
-                  <span className="text-5xl">{user.avatar}</span>
-                  <div>
-                    <p className={`font-semibold text-sm ${dark ? 'text-white' : 'text-gray-800'}`}>{user.name}</p>
-                    <p className={`text-xs ${dark ? 'text-gray-400' : 'text-gray-500'}`}>{user.role === 'husband' ? 'Marido' : 'Esposa'}</p>
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium mb-2 text-gray-700">Seu nome</label>
+                  <input value={name} onChange={e => setName(e.target.value)} placeholder="Ex: João" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium mb-2 text-gray-700">E-mail para login</label>
+                  <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Ex: joao@email.com" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium mb-2 text-gray-700">Nome de usuário</label>
+                  <input value={username} onChange={e => setUsername(e.target.value)} placeholder="Opcional: joao" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium mb-2 text-gray-700">Nome da família</label>
+                  <input value={familyName} onChange={e => setFamilyName(e.target.value)} placeholder="Ex: Silva" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900" />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium mb-2 text-gray-700">Chave da família</label>
+                  <input value={familyCode} onChange={e => setFamilyCode(e.target.value.toUpperCase())} placeholder="Ex: FAMILIA123" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 uppercase" />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium mb-2 text-gray-700">Senha</label>
+                  <div className="relative">
+                    <input type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} placeholder="Mínimo 6 caracteres" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 pr-12" />
+                    <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500">{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
                   </div>
-                  {isSelected && (
-                    <div className={`w-5 h-5 rounded-full flex items-center justify-center ${isHusband ? 'bg-blue-500' : 'bg-pink-500'}`}>
-                      <span className="text-white text-xs">✓</span>
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                </div>
 
-          {/* Password */}
-          {selectedUserId && (
-            <div className="mb-4 animate-in fade-in duration-200">
-              <label className={`block text-sm font-medium mb-2 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>
-                Senha
-              </label>
-              <div className="relative">
+                {error && <p className="text-red-500 text-xs">{error}</p>}
+
+                <button onClick={handleCreateFamily} className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 transition-all duration-200 shadow-lg shadow-blue-200">
+                  Criar acesso inicial
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className={`text-center text-sm font-medium mb-6 ${dark ? 'text-gray-300' : 'text-gray-600'}`}>
+                Quem está acessando?
+              </p>
+
+              <div className="mb-4">
+                <label className={`block text-sm font-medium mb-2 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>
+                  E-mail ou usuário
+                </label>
                 <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={e => { setPassword(e.target.value); setError(''); }}
+                  type="text"
+                  value={username}
+                  onChange={e => { setUsername(e.target.value); setError(''); }}
                   onKeyDown={e => e.key === 'Enter' && handleLogin()}
-                  placeholder="Digite sua senha"
-                  className={`w-full px-4 py-3 rounded-xl border pr-12 outline-none transition-all ${
+                  placeholder="Digite seu e-mail ou usuário"
+                  className={`w-full px-4 py-3 rounded-xl border outline-none transition-all ${
                     dark
                       ? 'bg-gray-800 border-gray-600 text-white placeholder-gray-400 focus:border-blue-500'
                       : 'bg-white border-gray-200 text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100'
                   }`}
                 />
-                <button
-                  onClick={() => setShowPassword(!showPassword)}
-                  className={`absolute right-3 top-1/2 -translate-y-1/2 ${dark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-400 hover:text-gray-600'}`}
-                >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
               </div>
-              {error && <p className="text-red-500 text-xs mt-2">{error}</p>}
-            </div>
+
+              <div className="mb-4">
+                <label className={`block text-sm font-medium mb-2 ${dark ? 'text-gray-300' : 'text-gray-700'}`}>
+                  Senha
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={e => { setPassword(e.target.value); setError(''); }}
+                    onKeyDown={e => e.key === 'Enter' && handleLogin()}
+                    placeholder="Digite sua senha"
+                    className={`w-full px-4 py-3 rounded-xl border pr-12 outline-none transition-all ${
+                      dark
+                        ? 'bg-gray-800 border-gray-600 text-white placeholder-gray-400 focus:border-blue-500'
+                        : 'bg-white border-gray-200 text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className={`absolute right-3 top-1/2 -translate-y-1/2 ${dark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-400 hover:text-gray-600'}`}
+                  >
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+                {error && <p className="text-red-500 text-xs mt-2">{error}</p>}
+              </div>
+
+              <button onClick={handleLogin} className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 transition-all duration-200 shadow-lg shadow-blue-200">
+                Entrar
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setShowSetupForm(true); setError(''); }}
+                className={`w-full mt-3 py-3 rounded-xl border font-semibold transition-all ${dark ? 'border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700' : 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100'}`}
+              >
+                Criar primeiro acesso
+              </button>
+
+              <p className={`text-center text-xs mt-4 ${dark ? 'text-gray-500' : 'text-gray-400'}`}>
+                Chave da família: <strong>{familyKey || 'não definida'}</strong>
+              </p>
+            </>
           )}
-
-          <button
-            onClick={handleLogin}
-            disabled={!selectedUserId}
-            className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 shadow-lg shadow-blue-200"
-          >
-            Entrar
-          </button>
-
-          <p className={`text-center text-xs mt-4 ${dark ? 'text-gray-500' : 'text-gray-400'}`}>
-            Senha padrão: <strong>1234</strong>
-          </p>
         </div>
       </div>
     </div>

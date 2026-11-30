@@ -1,8 +1,12 @@
-export type UserRole = 'husband' | 'wife';
+export type UserRole = 'owner' | 'member' | 'custom' | 'husband' | 'wife' | (string & {});
 
 export interface User {
   id: string;
   name: string;
+  email?: string;
+  username?: string;
+  familyId?: string;
+  familyKey?: string;
   role: UserRole;
   password: string;
   avatar: string;

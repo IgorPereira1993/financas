@@ -4,10 +4,22 @@
 -- Enable UUID generation
 create extension if not exists "pgcrypto";
 
-create table if not exists users (
+create table if not exists families (
   id uuid primary key default gen_random_uuid(),
   name text not null,
-  role text not null check (role in ('husband', 'wife')),
+  invite_code text not null unique,
+  created_by uuid,
+  created_at timestamp with time zone default now()
+);
+
+create table if not exists users (
+  id uuid primary key default gen_random_uuid(),
+  family_id uuid not null references families(id) on delete cascade,
+  name text not null,
+  email text not null unique,
+  username text,
+  family_key text not null,
+  role text not null check (role in ('owner', 'member', 'custom', 'husband', 'wife')),
   password text not null,
   avatar text not null,
   color text not null,

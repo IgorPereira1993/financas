@@ -34,10 +34,7 @@ const DEFAULT_CATEGORIES: Category[] = [
   { id: 'cat-outros-ex', name: 'Outros', type: 'expense', icon: '📦', color: '#94a3b8' },
 ];
 
-const DEFAULT_USERS: User[] = [
-  { id: 'user-husband', name: 'Marido', role: 'husband', password: '1234', avatar: '👨', color: '#3b82f6' },
-  { id: 'user-wife', name: 'Esposa', role: 'wife', password: '1234', avatar: '👩', color: '#ec4899' },
-];
+const DEFAULT_USERS: User[] = [];
 
 function loadFromStorage<T>(key: string, defaultValue: T): T {
   try {
@@ -60,11 +57,14 @@ interface StoreState {
   // Auth
   currentUser: User | null;
   users: User[];
-  login: (userIdOrRole: string, password: string) => boolean;
+  familyId: string;
+  familyKey: string;
+  login: (identifier: string, password: string) => boolean;
   logout: () => void;
+  bootstrapFamily: (args: { name: string; username: string; email?: string; password: string; familyName: string; familyKey: string }) => boolean;
   resetAllData: () => Promise<void>;
   loadRemoteData: (userId: string) => Promise<void>;
-  createUser: (user: { name: string; role: UserRole; password: string; avatar?: string; color?: string }) => Promise<boolean>;
+  createUser: (user: { name: string; username?: string; email?: string; familyId?: string; familyKey?: string; role: UserRole; password: string; avatar?: string; color?: string }) => Promise<boolean>;
   updateUser: (id: string, data: Partial<User>) => void;
 
   // Data
@@ -107,6 +107,8 @@ interface StoreState {
 export const useStore = create<StoreState>((set, get) => ({
   currentUser: null,
   users: loadFromStorage('users', DEFAULT_USERS),
+  familyId: loadFromStorage('familyId', ''),
+  familyKey: loadFromStorage('familyKey', ''),
   categories: DEFAULT_CATEGORIES,
   incomes: loadFromStorage('incomes', []),
   expenses: loadFromStorage('expenses', []),
@@ -115,9 +117,21 @@ export const useStore = create<StoreState>((set, get) => ({
   installmentGroups: loadFromStorage('installmentGroups', []),
   settings: loadFromStorage('settings', { darkMode: false, currency: 'BRL', language: 'pt-BR' }),
 
-  login: (userIdOrRole, password) => {
+  login: (identifier, password) => {
     const { users, loadRemoteData } = get();
-    const user = users.find(u => (u.id === userIdOrRole || u.role === userIdOrRole) && u.password === password);
+    const normalizedIdentifier = String(identifier || '').trim().toLowerCase();
+    const user = users.find(u => {
+      const email = (u.email || '').trim().toLowerCase();
+      const username = (u.username || '').trim().toLowerCase();
+      const name = (u.name || '').trim().toLowerCase();
+      const matchesEmail = email && normalizedIdentifier === email;
+      const matchesUsername = username && normalizedIdentifier === username;
+      const matchesName = name && normalizedIdentifier === name;
+      const matchesId = u.id === normalizedIdentifier;
+      const matchesRole = u.role === normalizedIdentifier;
+      return (matchesEmail || matchesUsername || matchesName || matchesId || matchesRole) && u.password === password;
+    });
+
     if (user) {
       set({ currentUser: user });
       loadRemoteData(user.id).catch(err => console.error('Erro ao carregar dados após login:', err));
@@ -128,18 +142,91 @@ export const useStore = create<StoreState>((set, get) => ({
 
   logout: () => set({ currentUser: null }),
 
+  bootstrapFamily: ({ name, username, email, password, familyName, familyKey }) => {
+    const cleanName = name.trim();
+    const cleanUsername = (username || email || '').trim();
+    const cleanEmail = (email || username || '').trim().toLowerCase();
+    const cleanFamilyKey = familyKey.trim();
+    const familyId = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `family-${Math.random().toString(36).slice(2, 10)}`;
+
+    if (!cleanName || !cleanEmail || !cleanFamilyKey || password.length < 6) return false;
+
+    const userAlreadyExists = get().users.some(u =>
+      (u.email || '').toLowerCase() === cleanEmail.toLowerCase() ||
+      (u.username || '').toLowerCase() === cleanUsername.toLowerCase() ||
+      u.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (userAlreadyExists) return false;
+
+    const newUser: User = {
+      id: `user-${cleanEmail.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Math.random().toString(36).slice(2, 8)}`,
+      name: cleanName,
+      email: cleanEmail,
+      username: cleanUsername.toLowerCase(),
+      familyId,
+      familyKey: cleanFamilyKey,
+      role: 'owner',
+      password,
+      avatar: '👤',
+      color: '#3b82f6',
+    };
+
+    void supabase
+      .from('families')
+      .insert([{ id: familyId, name: familyName.trim(), invite_code: cleanFamilyKey, created_by: newUser.id }])
+      .then(({ error }) => {
+        if (error) {
+          console.error('Erro ao criar família no Supabase:', error);
+        }
+      });
+
+    void supabase
+      .from('users')
+      .insert([{ id: newUser.id, family_id: familyId, name: newUser.name, email: newUser.email, username: newUser.username, family_key: cleanFamilyKey, role: newUser.role, password: newUser.password, avatar: newUser.avatar, color: newUser.color }])
+      .then(({ error }) => {
+        if (error) {
+          console.error('Erro ao criar usuário inicial no Supabase:', error);
+        }
+      });
+
+    const users = [newUser];
+    saveToStorage('users', users);
+    saveToStorage('familyId', familyId);
+    saveToStorage('familyKey', cleanFamilyKey);
+    set({ users, familyId, familyKey: cleanFamilyKey, currentUser: newUser });
+    return true;
+  },
+
   createUser: async (userData) => {
     const name = userData.name.trim();
-    if (!name || userData.password.length < 4) return false;
+    const normalizedEmail = (userData.email || userData.username || '').trim().toLowerCase();
+    const usernameBase = (userData.username || normalizedEmail.split('@')[0] || name).trim();
+    const normalizedUsername = usernameBase.toLowerCase();
+    const familyId = (userData.familyId || get().familyId || '').trim();
+    const familyKey = (userData.familyKey || get().familyKey || '').trim();
 
-    const role: UserRole = userData.role === 'husband' || userData.role === 'wife' ? userData.role : 'wife';
-    const avatar = userData.avatar || (role === 'husband' ? '👨' : '👩');
-    const color = userData.color || (role === 'husband' ? '#3b82f6' : '#ec4899');
-    const id = `user-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Math.random().toString(36).slice(2, 8)}`;
+    if (!name || !normalizedEmail || !familyId || !familyKey || userData.password.length < 6) return false;
+
+    const alreadyExists = get().users.some(u =>
+      (u.email || '').toLowerCase() === normalizedEmail ||
+      (u.username || '').toLowerCase() === normalizedUsername ||
+      u.name.toLowerCase() === name.toLowerCase()
+    );
+    if (alreadyExists) return false;
+
+    const normalizedRole = typeof userData.role === 'string' && userData.role.trim() ? userData.role.trim() : 'member';
+    const role: UserRole = normalizedRole;
+    const avatar = userData.avatar || '👤';
+    const color = userData.color || '#8b5cf6';
+    const id = `user-${normalizedEmail.replace(/[^a-z0-9]+/g, '-')}-${Math.random().toString(36).slice(2, 8)}`;
 
     const newUser: User = {
       id,
       name,
+      email: normalizedEmail,
+      username: normalizedUsername,
+      familyId,
+      familyKey,
       role,
       password: userData.password,
       avatar,
@@ -149,7 +236,7 @@ export const useStore = create<StoreState>((set, get) => ({
     try {
       const { error } = await supabase
         .from('users')
-        .insert([{ id: newUser.id, name: newUser.name, role: newUser.role, password: newUser.password, avatar: newUser.avatar, color: newUser.color }]);
+        .insert([{ id: newUser.id, name: newUser.name, email: newUser.email, username: newUser.username, family_id: newUser.familyId, family_key: newUser.familyKey, role: newUser.role, password: newUser.password, avatar: newUser.avatar, color: newUser.color }]);
 
       if (error) throw error;
     } catch (err) {
@@ -159,7 +246,9 @@ export const useStore = create<StoreState>((set, get) => ({
     set(state => {
       const users = [...state.users, newUser];
       saveToStorage('users', users);
-      return { users };
+      saveToStorage('familyId', state.familyId || familyId);
+      saveToStorage('familyKey', state.familyKey || familyKey);
+      return { users, familyId: state.familyId || familyId, familyKey: state.familyKey || familyKey };
     });
 
     return true;
@@ -184,6 +273,8 @@ export const useStore = create<StoreState>((set, get) => ({
     localStorage.clear();
     set({
       currentUser: null,
+      familyId: '',
+      familyKey: '',
       incomes: [],
       expenses: [],
       cards: [],
@@ -193,6 +284,8 @@ export const useStore = create<StoreState>((set, get) => ({
       users: DEFAULT_USERS,
     });
     saveToStorage('users', DEFAULT_USERS);
+    saveToStorage('familyId', '');
+    saveToStorage('familyKey', '');
     saveToStorage('incomes', []);
     saveToStorage('expenses', []);
     saveToStorage('cards', []);
