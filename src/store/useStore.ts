@@ -59,7 +59,7 @@ interface StoreState {
   users: User[];
   familyId: string;
   familyKey: string;
-  login: (identifier: string, password: string) => boolean;
+  login: (identifier: string, password: string) => Promise<boolean>;
   logout: () => void;
   bootstrapFamily: (args: { name: string; username: string; email?: string; password: string; familyName: string; familyKey: string }) => boolean;
   resetAllData: () => Promise<void>;
@@ -117,10 +117,10 @@ export const useStore = create<StoreState>((set, get) => ({
   installmentGroups: loadFromStorage('installmentGroups', []),
   settings: loadFromStorage('settings', { darkMode: false, currency: 'BRL', language: 'pt-BR' }),
 
-  login: (identifier, password) => {
+  login: async (identifier, password) => {
     const { users, loadRemoteData } = get();
     const normalizedIdentifier = String(identifier || '').trim().toLowerCase();
-    const user = users.find(u => {
+    const matchesIdentifier = (u: User) => {
       const email = (u.email || '').trim().toLowerCase();
       const username = (u.username || '').trim().toLowerCase();
       const name = (u.name || '').trim().toLowerCase();
@@ -129,15 +129,59 @@ export const useStore = create<StoreState>((set, get) => ({
       const matchesName = name && normalizedIdentifier === name;
       const matchesId = u.id === normalizedIdentifier;
       const matchesRole = u.role === normalizedIdentifier;
-      return (matchesEmail || matchesUsername || matchesName || matchesId || matchesRole) && u.password === password;
-    });
+      return matchesEmail || matchesUsername || matchesName || matchesId || matchesRole;
+    };
+    const user = users.find(u => matchesIdentifier(u) && u.password === password);
 
     if (user) {
       set({ currentUser: user });
       loadRemoteData(user.id).catch(err => console.error('Erro ao carregar dados após login:', err));
       return true;
     }
-    return false;
+
+    let remoteUser: Record<string, unknown> | null = null;
+    const { data: emailMatch, error: emailError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('email', normalizedIdentifier)
+      .maybeSingle();
+    if (emailError) throw emailError;
+    remoteUser = emailMatch;
+
+    if (!remoteUser) {
+      const { data: usernameMatch, error: usernameError } = await supabase
+        .from('users')
+        .select('*')
+        .eq('username', normalizedIdentifier)
+        .maybeSingle();
+      if (usernameError) throw usernameError;
+      remoteUser = usernameMatch;
+    }
+
+    if (!remoteUser || remoteUser.password !== password) return false;
+
+    const authenticatedUser: User = {
+      id: String(remoteUser.id),
+      name: String(remoteUser.name),
+      email: typeof remoteUser.email === 'string' ? remoteUser.email : undefined,
+      username: typeof remoteUser.username === 'string' ? remoteUser.username : undefined,
+      familyId: typeof remoteUser.family_id === 'string' ? remoteUser.family_id : undefined,
+      familyKey: typeof remoteUser.family_key === 'string' ? remoteUser.family_key : undefined,
+      role: typeof remoteUser.role === 'string' ? remoteUser.role : 'member',
+      password: String(remoteUser.password),
+      avatar: typeof remoteUser.avatar === 'string' ? remoteUser.avatar : '👤',
+      color: typeof remoteUser.color === 'string' ? remoteUser.color : '#3b82f6',
+    };
+    const updatedUsers = [...users.filter(existing => existing.id !== authenticatedUser.id), authenticatedUser];
+    const familyId = authenticatedUser.familyId || get().familyId;
+    const familyKey = authenticatedUser.familyKey || get().familyKey;
+
+    saveToStorage('users', updatedUsers);
+    saveToStorage('familyId', familyId);
+    saveToStorage('familyKey', familyKey);
+    set({ users: updatedUsers, familyId, familyKey, currentUser: authenticatedUser });
+    loadRemoteData(authenticatedUser.id).catch(err => console.error('Erro ao carregar dados após login:', err));
+    return true;
   },
 
   logout: () => set({ currentUser: null }),

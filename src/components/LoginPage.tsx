@@ -3,7 +3,6 @@ import { useStore } from '../store/useStore';
 import { Eye, EyeOff, TrendingUp, ShieldCheck } from 'lucide-react';
 
 export default function LoginPage() {
-  const users = useStore(s => s.users);
   const familyKey = useStore(s => s.familyKey);
   const bootstrapFamily = useStore(s => s.bootstrapFamily);
   const [name, setName] = useState('');
@@ -14,12 +13,12 @@ export default function LoginPage() {
   const [familyCode, setFamilyCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-  const [showSetupForm, setShowSetupForm] = useState(users.length === 0);
+  const [showSetupForm, setShowSetupForm] = useState(false);
   const login = useStore(s => s.login);
   const settings = useStore(s => s.settings);
   const dark = settings.darkMode;
 
-  const isSetupMode = users.length === 0 || showSetupForm;
+  const isSetupMode = showSetupForm;
 
   const handleCreateFamily = () => {
     const cleanName = name.trim();
@@ -56,7 +55,7 @@ export default function LoginPage() {
     }
   };
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     const cleanUsername = username.trim();
     if (!cleanUsername) {
       setError('Informe o nome de usuário.');
@@ -67,10 +66,14 @@ export default function LoginPage() {
       return;
     }
 
-    const ok = login(cleanUsername, password);
-    if (!ok) {
-      setError('Usuário ou senha inválidos.');
-      return;
+    try {
+      const ok = await login(cleanUsername, password);
+      if (!ok) {
+        setError('Usuário ou senha inválidos.');
+      }
+    } catch (err) {
+      console.error('Erro ao validar login:', err);
+      setError('Não foi possível verificar seus dados. Tente novamente.');
     }
   };
 
@@ -101,15 +104,13 @@ export default function LoginPage() {
                   <ShieldCheck size={18} />
                   <p className="font-semibold text-sm">Criar primeiro acesso da família</p>
                 </div>
-                {users.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowSetupForm(false)}
-                    className="text-xs font-medium text-blue-600 hover:text-blue-700 underline"
-                  >
-                    Voltar ao login
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setShowSetupForm(false)}
+                  className="text-xs font-medium text-blue-600 hover:text-blue-700 underline"
+                >
+                  Voltar ao login
+                </button>
               </div>
 
               <div className="space-y-4">
