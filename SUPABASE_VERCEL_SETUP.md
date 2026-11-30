@@ -8,7 +8,7 @@ Os arquivos SQL devem ser executados no SQL Editor do projeto Supabase:
 2. Para um banco novo, execute `supabase-schema.sql` para criar as tabelas e categorias padrão.
 3. Configure e publique a nova versão do app no Vercel.
 4. Execute `supabase-auth-migration.sql` para configurar Supabase Auth, remover senhas legadas em texto puro e aplicar políticas RLS por família. Faça isso antes de voltar a usar o app; a versão anterior ainda dependia da coluna de senha.
-5. Em `Authentication > URL Configuration`, configure a URL de produção e adicione URLs locais/de preview necessárias em Redirect URLs.
+5. Em `Authentication > URL Configuration`, defina `Site URL` como o endereço de produção do Vercel e adicione esse endereço (incluindo `/?resetPassword=1`) em `Redirect URLs`. Adicione `http://localhost:3000/**` somente para testes locais. Links solicitados quando o app está aberto em `localhost` retornam para o ambiente local.
 6. Mantenha a confirmação de e-mail ativada em `Authentication > Providers > Email`.
 
 Para bancos antigos nos quais `users.family_id` ainda não existe, a migração adiciona as colunas necessárias e agrupa os perfis legados sem família em uma família de migração. Ao final, o SQL Editor mostra a chave de convite `legacy_family_invite_code`; guarde-a e informe-a no cadastro Auth para vincular novas contas aos perfis e transações antigos.

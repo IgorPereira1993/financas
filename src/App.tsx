@@ -16,7 +16,10 @@ import SettingsPage from './components/SettingsPage';
 export default function App() {
   const { currentUser, authReady, initializeAuth, expenses, cards, goals, settings, persistenceError, clearPersistenceError } = useStore();
   const [currentPage, setCurrentPage] = useState<Page>(() =>
-    new URLSearchParams(window.location.search).has('resetPassword') ? 'settings' : 'dashboard'
+    new URLSearchParams(window.location.search).has('resetPassword') ||
+    new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery'
+      ? 'settings'
+      : 'dashboard'
   );
   const dark = settings.darkMode;
 
